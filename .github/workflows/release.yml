@@ -59,7 +59,7 @@ jobs:
           else
             LATEST=$(curl -sS -H "Authorization: token ${GITHUB_TOKEN}" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$CHANNEL" || true)
-            EXISTING=$(echo "$LATEST" | jq -r '.body // ""' | grep -oP 'Zed version: \\K\\S+' || true)
+            EXISTING=$(echo "$LATEST" | jq -r '.body // ""' | grep -oP 'Zed version: \K\S+' || true)
             if [ "$EXISTING" = "$VERSION" ]; then
               echo "$CHANNEL_LABEL is already up to date ($VERSION)"
               echo "NEEDS_BUILD=false" >> "$GITHUB_OUTPUT"
@@ -187,7 +187,7 @@ jobs:
           cp squashfs-root/AppRun "$INTEGRATION_DIR/"
           cp "squashfs-root/$APP_ID.desktop" "$INTEGRATION_DIR/"
           cp squashfs-root/zed.png "$INTEGRATION_DIR/"
-          printf '#!/bin/sh\\nexit 0\\n' > "$INTEGRATION_DIR/bin/zed"
+          printf '#!/bin/sh\nexit 0\n' > "$INTEGRATION_DIR/bin/zed"
           chmod +x "$INTEGRATION_DIR/bin/zed"
           XDG_DATA_HOME="$INTEGRATION_DIR/data" APPIMAGE="/opt/Zed AppImage/Zed.AppImage" "$INTEGRATION_DIR/AppRun"
           INSTALLED_DESKTOP="$INTEGRATION_DIR/data/applications/$APP_ID.desktop"
