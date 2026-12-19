@@ -198,14 +198,25 @@ jobs:
           
           echo "Building AppImage with VERSION=$VERSION"
           ARCH=$(uname -m) ./appimagetool ./AppDir
-          
-          echo "Files generated:"
-          ls -la Zed_Stable-*.AppImage Zed_Preview-*.zsync 2>/dev/null
 
-      - name: Verify and validate AppImage
+          # Normalize the output name; appimagetool uses upstream desktop metadata.
+          GENERATED=$(find . -maxdepth 1 -type f -name '*.AppImage' ! -name 'appimagetool' | head -n 1)
+          if [ -z "$GENERATED" ]; then
+            echo "ERROR: appimagetool did not produce an AppImage"
+            ls -la
+            exit 1
+          fi
+          FINAL="Zed_Stable-${VERSION}-x86_64.AppImage"
+          mv "$GENERATED" "$FINAL"
+          if [ -f "${GENERATED}.zsync" ]; then
+            mv "${GENERATED}.zsync" "${FINAL}.zsync"
+          fi
+
+          echo "Files generated:"
+          ls -la "$FINAL" "${FINAL}.zsync" 2>/dev/null || true
         if: steps.check_update.outputs.NEEDS_BUILD == 'true'
         run: |
-          APPIMAGE_FILE=$(ls Zed_Preview-*.AppImage 2>/dev/null | head -n 1)
+          APPIMAGE_FILE=$(ls Zed_Stable-*.AppImage 2>/dev/null | head -n 1)
           test -f "$APPIMAGE_FILE" || (echo "AppImage missing" && exit 1)
           
           chmod +x "$APPIMAGE_FILE"
@@ -255,8 +266,8 @@ jobs:
         with:
           name: Zed-AppImage-test-${{ env.APP_VERSION }}
           path: |
-            Zed_Preview-*.AppImage
-            Zed_Preview-*.AppImage.zsync
+            Zed_Stable-*.AppImage
+            Zed_Stable-*.AppImage.zsync
           if-no-files-found: error
 
       - name: Upload release (gh)
@@ -264,8 +275,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          FILES="Zed_Preview-${{ env.APP_VERSION }}-x86_64.AppImage"
-          ZSYNC_FILE="Zed_Preview-${{ env.APP_VERSION }}-x86_64.AppImage.zsync"
+          FILES="Zed_Stable-${{ env.APP_VERSION }}-x86_64.AppImage"
+          ZSYNC_FILE="Zed_Stable-${{ env.APP_VERSION }}-x86_64.AppImage.zsync"
           [ -f "$ZSYNC_FILE" ] && FILES="$FILES $ZSYNC_FILE"
           
           for file in $FILES; do
@@ -303,4 +314,4 @@ jobs:
         if: steps.check_update.outputs.NEEDS_BUILD == 'true'
         run: |
           echo "Final files:"
-          ls -la Zed_Preview-*.* 2>/dev/null || true
+          ls -la Zed_Stable-*.* 2>/dev/null || true
