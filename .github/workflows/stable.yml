@@ -214,6 +214,7 @@ jobs:
 
           echo "Files generated:"
           ls -la "$FINAL" "${FINAL}.zsync" 2>/dev/null || true
+      - name: Verify and validate AppImage
         if: steps.check_update.outputs.NEEDS_BUILD == 'true'
         run: |
           APPIMAGE_FILE=$(ls Zed_Stable-*.AppImage 2>/dev/null | head -n 1)
