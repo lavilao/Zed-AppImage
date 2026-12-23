@@ -185,9 +185,21 @@ jobs:
           
           # Resolve the current appimagetool asset from the continuous release
           # instead of pinning a filename that may be deleted by upstream.
-          APPIMAGETOOL_URL=$(curl -fsSL \
-            https://api.github.com/repos/probonopd/go-appimage/releases/tags/continuous \
-            | jq -r '[.assets[] | select(.name | test("^appimagetool-[0-9]+-x86_64\\.AppImage$"))][0].browser_download_url')
+          APPIMAGETOOL_API="https://api.github.com/repos/probonopd/go-appimage/releases/tags/continuous"
+          APPIMAGETOOL_RESPONSE=$(mktemp)
+          if ! curl --fail --silent --show-error --location \
+            --retry 4 --retry-all-errors --retry-delay 2 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$APPIMAGETOOL_API" -o "$APPIMAGETOOL_RESPONSE"; then
+            echo "ERROR: GitHub API request for appimagetool release failed"
+            cat "$APPIMAGETOOL_RESPONSE" || true
+            rm -f "$APPIMAGETOOL_RESPONSE"
+            exit 1
+          fi
+          APPIMAGETOOL_URL=$(jq -r '[.assets[] | select(.name | test("^appimagetool-[0-9]+-x86_64\\.AppImage$"))][0].browser_download_url // empty' "$APPIMAGETOOL_RESPONSE")
+          rm -f "$APPIMAGETOOL_RESPONSE"
           if [ -z "$APPIMAGETOOL_URL" ] || [ "$APPIMAGETOOL_URL" = "null" ]; then
             echo "ERROR: Could not resolve the appimagetool download URL"
             exit 1
