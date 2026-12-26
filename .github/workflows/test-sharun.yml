@@ -59,7 +59,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y curl jq file strace patchelf binutils \
-            squashfs-tools desktop-file-utils zsync libfuse2 xvfb
+            squashfs-tools desktop-file-utils zsync libfuse2 xvfb imagemagick
 
       - name: Download and prepare Zed
         env:
@@ -149,6 +149,12 @@ jobs:
           [ ! -d ./zed-app/lib/ ] || set -- "$@" ./zed-app/lib/
           [ ! -d ./zed-app/share/ ] || set -- "$@" ./zed-app/share/
           ./quick-sharun "$@"
+
+          # The metadata sidecar has a hard 128 KiB limit. Keep the full-size
+          # app icon in the payload but use a compact 256x256 .DirIcon for indexers.
+          convert "$APPDIR/.DirIcon" -resize 256x256 -strip "$RUNNER_TEMP/zed-diricon.png"
+          mv "$RUNNER_TEMP/zed-diricon.png" "$APPDIR/.DirIcon"
+          identify "$APPDIR/.DirIcon"
 
           # Preserve Zed's expected libexec path while using sharun's binary wrapper.
           mkdir -p "$APPDIR/libexec"
