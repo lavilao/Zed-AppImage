@@ -202,7 +202,7 @@ jobs:
           file "$APPIMAGE"
 
           # The metadata sidecar is a fixed 128 KiB SquashFS image.
-          OFFSET=$(LC_ALL=C grep -aobm1 'hsqs' "$APPIMAGE" | cut -d: -f1 || true)
+          OFFSET=$(LC_ALL=C grep -abo 'hsqs' "$APPIMAGE" | awk -F: 'NR == 1 { print $1; exit }')
           test -n "$OFFSET" || { echo "SquashFS sidecar not found"; exit 1; }
           dd if="$APPIMAGE" of="$RUNNER_TEMP/sidecar.squashfs" \
             iflag=skip_bytes,count_bytes skip="$OFFSET" count=131072 status=none
