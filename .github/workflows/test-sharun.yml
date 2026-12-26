@@ -15,7 +15,7 @@ on:
         default: stable
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-sharun-test:
@@ -193,42 +193,32 @@ jobs:
           fi
           ls -lh "$OUTPATH"
 
-      - name: Verify sidecar metadata and launch
+      - name: Verify AppImage and launch
         run: |
           set -euo pipefail
           APPIMAGE=$(find dist -maxdepth 1 -type f -name '*.AppImage' -print -quit)
           test -s "$APPIMAGE"
           chmod +x "$APPIMAGE"
           file "$APPIMAGE"
-
-          # The metadata sidecar is a fixed 128 KiB SquashFS image.
-          OFFSET=$(LC_ALL=C grep -abo 'hsqs' "$APPIMAGE" | awk -F: 'NR == 1 { print $1; exit }')
-          test -n "$OFFSET" || { echo "SquashFS sidecar not found"; exit 1; }
-          dd if="$APPIMAGE" of="$RUNNER_TEMP/sidecar.squashfs" \
-            iflag=skip_bytes,count_bytes skip="$OFFSET" count=131072 status=none
-          test "$(stat -c '%s' "$RUNNER_TEMP/sidecar.squashfs")" -eq 131072
-          mkdir -p "$RUNNER_TEMP/sidecar"
-          unsquashfs -no-progress -d "$RUNNER_TEMP/sidecar" "$RUNNER_TEMP/sidecar.squashfs"
-
-          test -s "$RUNNER_TEMP/sidecar/.DirIcon"
-          test -s "$RUNNER_TEMP/sidecar/AppRun"
-          test -s "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
-          grep -Fq 'This is not the real AppImage payload, this is a DwarFS AppImage' "$RUNNER_TEMP/sidecar/AppRun"
-          desktop-file-validate "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
-          grep -Fqx "StartupWMClass=$APP_ID" "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
-          grep -Fqx 'Icon=zed' "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
-          grep -Fqx 'Exec=zed %U' "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
-          file "$RUNNER_TEMP/sidecar/.DirIcon"
-          echo "SquashFS metadata sidecar validated"
-
+          test "$(stat -c '%s' "$APPIMAGE")" -gt 50000000
+          # Let quick-sharun validate and exercise its own DwarFS AppImage layout.
           xvfb-run -a ./quick-sharun --simple-test "$APPIMAGE"
+          echo "AppImage passed the Sharun launch test"
 
-      - name: Upload AppImage test artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish test release
+        uses: softprops/action-gh-release@v2
         with:
-          name: Zed-${{ steps.get_version.outputs.LABEL }}-sharun-test-${{ steps.get_version.outputs.VERSION }}
-          path: |
+          tag_name: sharun-test
+          name: Zed Sharun AppImage (test)
+          body: |
+            Experimental Sharun-based AppImage build.
+            Zed version: ${{ steps.get_version.outputs.VERSION }}
+            Channel: ${{ steps.get_version.outputs.LABEL }}
+            This is a test release; stable and preview releases are unchanged.
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
             dist/*.AppImage
             dist/*.AppImage.zsync
-          if-no-files-found: error
-          retention-days: 14
