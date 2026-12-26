@@ -1,0 +1,228 @@
+name: Test Zed Sharun AppImage
+
+on:
+  push:
+    branches:
+      - test-sharun-appimage
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Zed release channel"
+        type: choice
+        options:
+          - stable
+          - preview
+        default: stable
+
+permissions:
+  contents: read
+
+jobs:
+  build-sharun-test:
+    name: Build Zed Sharun AppImage
+    runs-on: ubuntu-24.04
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CHANNEL: ${{ inputs.channel || 'stable' }}
+      SQUASHFS_METADATA_SIDECAR: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Get latest Zed release
+        id: get_version
+        run: |
+          set -euo pipefail
+          RELEASES=$(curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/zed-industries/zed/releases?per_page=100")
+          if [ "$CHANNEL" = "preview" ]; then
+            TAG=$(jq -r '[.[] | select(.draft == false and .prerelease == true)][0].tag_name // empty' <<< "$RELEASES")
+            LABEL=Preview
+          else
+            TAG=$(jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty' <<< "$RELEASES")
+            LABEL=Stable
+          fi
+          if [ -z "$TAG" ]; then
+            echo "No $CHANNEL release found"
+            exit 1
+          fi
+          VERSION=$(printf '%s' "$TAG" | sed 's/^v//')
+          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "LABEL=$LABEL" >> "$GITHUB_OUTPUT"
+          echo "Selected $TAG ($VERSION)"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl jq file strace patchelf binutils \
+            squashfs-tools desktop-file-utils zsync libfuse2 xvfb
+
+      - name: Download and prepare Zed
+        env:
+          ZED_TAG: ${{ steps.get_version.outputs.TAG }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            "https://github.com/zed-industries/zed/releases/download/$ZED_TAG/zed-linux-x86_64.tar.gz" \
+            -o zed-linux-x86_64.tar.gz
+          tar -xzf zed-linux-x86_64.tar.gz
+          TARBALL_DIR=$(find . -maxdepth 1 -type d -name 'zed*.app' -print -quit)
+          test -n "$TARBALL_DIR" || { echo "Zed bundle directory not found"; exit 1; }
+          mv "$TARBALL_DIR" zed-app
+
+          test -x zed-app/bin/zed
+          test -x zed-app/libexec/zed-editor
+          test -d zed-app/share
+
+          DESKTOP_FILE=$(find zed-app/share/applications -maxdepth 1 -type f -name '*.desktop' -print -quit)
+          test -n "$DESKTOP_FILE" || { echo "Zed desktop file not found"; exit 1; }
+          DESKTOP_NAME=$(basename "$DESKTOP_FILE")
+          APP_ID=$(printf '%s' "$DESKTOP_NAME" | sed 's/\.desktop$//')
+          echo "APP_ID=$APP_ID" >> "$GITHUB_ENV"
+          echo "DESKTOP_FILE=$(realpath "$DESKTOP_FILE")" >> "$GITHUB_ENV"
+
+          # Keep upstream desktop filename/app ID so appimaged can identify Zed.
+          if grep -q '^StartupWMClass=' "$DESKTOP_FILE"; then
+            sed -i "0,/^StartupWMClass=/s/^StartupWMClass=.*/StartupWMClass=$APP_ID/" "$DESKTOP_FILE"
+          else
+            sed -i "/^Exec=/a StartupWMClass=$APP_ID" "$DESKTOP_FILE"
+          fi
+          sed -i 's|^Exec=.*|Exec=zed %U|' "$DESKTOP_FILE"
+          if grep -q '^Icon=' "$DESKTOP_FILE"; then
+            sed -i 's/^Icon=.*/Icon=zed/' "$DESKTOP_FILE"
+          else
+            echo 'Icon=zed' >> "$DESKTOP_FILE"
+          fi
+          if grep -q '^TryExec=' "$DESKTOP_FILE"; then
+            sed -i 's/^TryExec=.*/TryExec=zed/' "$DESKTOP_FILE"
+          fi
+
+          ICON=$(find zed-app -path '*/512x512/apps/*.png' -type f -print -quit 2>/dev/null || true)
+          if [ -z "$ICON" ]; then
+            case "$APP_ID" in
+              *-Preview) SUFFIX=-preview ;;
+              *-Nightly) SUFFIX=-nightly ;;
+              *-Dev) SUFFIX=-dev ;;
+              *) SUFFIX= ;;
+            esac
+            mkdir -p zed-app/share/icons/hicolor/512x512/apps
+            curl --fail --silent --show-error --location \
+              "https://raw.githubusercontent.com/zed-industries/zed/$ZED_TAG/crates/zed/resources/app-icon$SUFFIX.png" \
+              -o zed-app/share/icons/hicolor/512x512/apps/zed.png
+            ICON=zed-app/share/icons/hicolor/512x512/apps/zed.png
+          fi
+          test -s "$ICON"
+          cp "$ICON" zed-app/zed.png
+          echo "ICON_FILE=$(realpath zed-app/zed.png)" >> "$GITHUB_ENV"
+          desktop-file-validate "$DESKTOP_FILE"
+          echo "Desktop entry selected: $DESKTOP_NAME ($APP_ID)"
+
+      - name: Build AppImage with quick-sharun
+        env:
+          ARCH: x86_64
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+          LABEL: ${{ steps.get_version.outputs.LABEL }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            "https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/b00d53f92c825818f3d86c77bad577d79acc17d2/useful-tools/quick-sharun.sh" \
+            -o quick-sharun
+          chmod +x quick-sharun
+          sh -n quick-sharun
+
+          export ARCH VERSION
+          export APPDIR="$PWD/AppDir"
+          export OUTPATH="$PWD/dist"
+          export DESKTOP="$DESKTOP_FILE"
+          export ICON="$ICON_FILE"
+          export MAIN_BIN=zed
+          export SQUASHFS_METADATA_SIDECAR=1
+          mkdir -p "$OUTPATH"
+          rm -rf "$APPDIR"
+
+          # quick-sharun maps directory trees only when source paths end in /lib/ or /share/.
+          set -- ./zed-app/bin/zed ./zed-app/libexec/zed-editor
+          [ ! -d ./zed-app/lib/ ] || set -- "$@" ./zed-app/lib/
+          [ ! -d ./zed-app/share/ ] || set -- "$@" ./zed-app/share/
+          ./quick-sharun "$@"
+
+          # Preserve Zed's expected libexec path while using sharun's binary wrapper.
+          mkdir -p "$APPDIR/libexec"
+          cp -a ./zed-app/libexec/. "$APPDIR/libexec/"
+          cat > "$APPDIR/libexec/zed-editor" <<'EOF'
+          #!/bin/sh
+          HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          exec "$HERE/../bin/zed-editor" "$@"
+          EOF
+          chmod +x "$APPDIR/libexec/zed-editor"
+          # The real Zed binary resides in shared/bin; mirror its adjacent runtime paths.
+          ln -sfn ../libexec "$APPDIR/shared/libexec"
+          ln -sfn ../share "$APPDIR/shared/share"
+
+          # Keep this repository's first-launch XDG integration without replacing
+          # quick-sharun's own AppRun loader and hook handling.
+          cp appimage/AppRun "$APPDIR/AppRun.sh"
+          sed -i "s/@APP_ID@/$APP_ID/g" "$APPDIR/AppRun.sh"
+          chmod +x "$APPDIR/AppRun.sh"
+
+          test -x "$APPDIR/bin/zed"
+          test -x "$APPDIR/bin/zed-editor"
+          test -x "$APPDIR/libexec/zed-editor"
+          test -s "$APPDIR/$APP_ID.desktop"
+          test -s "$APPDIR/zed.png"
+
+          ./quick-sharun --make-appimage
+
+          # quick-sharun accepts OUTPATH but has no OUTNAME setting: rename explicitly.
+          GENERATED=$(find "$OUTPATH" -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          test -n "$GENERATED" || { echo "No AppImage generated"; exit 1; }
+          FINAL="$OUTPATH/Zed_$LABEL-$VERSION-$ARCH-sharun.AppImage"
+          mv "$GENERATED" "$FINAL"
+          if [ -f "$GENERATED.zsync" ]; then
+            mv "$GENERATED.zsync" "$FINAL.zsync"
+          fi
+          ls -lh "$OUTPATH"
+
+      - name: Verify sidecar metadata and launch
+        run: |
+          set -euo pipefail
+          APPIMAGE=$(find dist -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          test -s "$APPIMAGE"
+          chmod +x "$APPIMAGE"
+          file "$APPIMAGE"
+
+          # The metadata sidecar is a fixed 128 KiB SquashFS image.
+          OFFSET=$(LC_ALL=C grep -aobm1 'hsqs' "$APPIMAGE" | cut -d: -f1 || true)
+          test -n "$OFFSET" || { echo "SquashFS sidecar not found"; exit 1; }
+          dd if="$APPIMAGE" of="$RUNNER_TEMP/sidecar.squashfs" \
+            iflag=skip_bytes,count_bytes skip="$OFFSET" count=131072 status=none
+          test "$(stat -c '%s' "$RUNNER_TEMP/sidecar.squashfs")" -eq 131072
+          mkdir -p "$RUNNER_TEMP/sidecar"
+          unsquashfs -no-progress -d "$RUNNER_TEMP/sidecar" "$RUNNER_TEMP/sidecar.squashfs"
+
+          test -s "$RUNNER_TEMP/sidecar/.DirIcon"
+          test -s "$RUNNER_TEMP/sidecar/AppRun"
+          test -s "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
+          grep -Fq 'This is not the real AppImage payload, this is a DwarFS AppImage' "$RUNNER_TEMP/sidecar/AppRun"
+          desktop-file-validate "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
+          grep -Fqx "StartupWMClass=$APP_ID" "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
+          grep -Fqx 'Icon=zed' "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
+          grep -Fqx 'Exec=zed %U' "$RUNNER_TEMP/sidecar/$APP_ID.desktop"
+          file "$RUNNER_TEMP/sidecar/.DirIcon"
+          echo "SquashFS metadata sidecar validated"
+
+          xvfb-run -a ./quick-sharun --simple-test "$APPIMAGE"
+
+      - name: Upload AppImage test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zed-${{ steps.get_version.outputs.LABEL }}-sharun-test-${{ steps.get_version.outputs.VERSION }}
+          path: |
+            dist/*.AppImage
+            dist/*.AppImage.zsync
+          if-no-files-found: error
+          retention-days: 14
