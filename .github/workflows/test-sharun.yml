@@ -89,7 +89,7 @@ jobs:
           if grep -q '^StartupWMClass=' "$DESKTOP_FILE"; then
             sed -i "0,/^StartupWMClass=/s/^StartupWMClass=.*/StartupWMClass=$APP_ID/" "$DESKTOP_FILE"
           else
-            sed -i "/^Exec=/a StartupWMClass=$APP_ID" "$DESKTOP_FILE"
+            sed -i "0,/^Exec=/s/^Exec=\(.*\)$/Exec=\1\nStartupWMClass=$APP_ID/" "$DESKTOP_FILE"
           fi
           sed -i 's|^Exec=.*|Exec=zed %U|' "$DESKTOP_FILE"
           if grep -q '^Icon=' "$DESKTOP_FILE"; then
